@@ -224,6 +224,42 @@ describe('Search authority HTTP adapters', () => {
     });
   });
 
+  it('accepts a membership proof with or without the API token generation and keeps neither', async () => {
+    const fetch = vi.fn<(path: string, request?: InternalRequestInit) => Promise<Response>>();
+    const client = new OrganizationSearchAuthorityAdapter({ fetch });
+    fetch.mockResolvedValueOnce(json({ ...membership, apiTokenGeneration: 2 }));
+    fetch.mockResolvedValueOnce(json(membership));
+    await expect(client.getMembership(organizationId, userId)).resolves.toStrictEqual(membership);
+    await expect(client.getMembership(organizationId, userId)).resolves.toStrictEqual(membership);
+  });
+
+  it('pages the deleted organizations as the Search system actor without a tenant', async () => {
+    const fetch = vi.fn<(path: string, request?: InternalRequestInit) => Promise<Response>>();
+    const client = new OrganizationSearchAuthorityAdapter({ fetch });
+    const tombstone = {
+      organizationId: organizationId.toUpperCase(),
+      deletedAt: '2026-12-20T09:00:00Z',
+      ownerUserId: userId,
+      organization: { name: 'Atelier Nord' },
+    };
+    fetch.mockResolvedValueOnce(json({ items: [tombstone], nextCursor: 'after-atelier-nord' }));
+    fetch.mockResolvedValueOnce(json({ items: [tombstone], nextCursor: 'after-atelier-nord' }));
+    await expect(client.listDeletedOrganizations({ limit: 100 })).resolves.toEqual({
+      items: [organizationId],
+      nextCursor: 'after-atelier-nord',
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      '/internal/v1/deleted-organizations?limit=100',
+      expect.objectContaining({
+        claims: { actor: { type: 'system', id: 'search-service' }, organizationId: null },
+      }),
+    );
+    // A continuation equal to the cursor that was read cannot make progress.
+    await expect(
+      client.listDeletedOrganizations({ cursor: 'after-atelier-nord', limit: 100 }),
+    ).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
   it('preserves the specified batch split and stale-cursor outcomes without forwarding upstream errors', async () => {
     const fetch = vi.fn<(path: string, request?: InternalRequestInit) => Promise<Response>>();
     const client = new DocumentSearchAuthorityAdapter({ fetch });

@@ -1,5 +1,5 @@
 import type { DatabaseSchema, TransactionDatabase } from '@cadenway/nest-common/database';
-import { and, eq, exists, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import type { SearchGenerationCheckpoint } from '../../../../../application/models/rebuild/search-generation-checkpoint.model.js';
 import type { SearchRebuildExportClaim } from '../../../../../application/models/rebuild/search-rebuild-export-claim.model.js';
@@ -7,6 +7,10 @@ import type { SearchRebuildExportPage } from '../../../../../application/models/
 import type { SearchRebuildExportPosition } from '../../../../../application/models/rebuild/search-rebuild-export-position.model.js';
 import type { SearchRebuildExportRosterPage } from '../../../../../application/models/rebuild/search-rebuild-export-roster-page.model.js';
 import type { SearchRebuildExportTransaction } from '../../../../../application/ports/outbound/persistence/rebuild/search-rebuild-export-transaction.port.js';
+import {
+  isLiveOrganization,
+  searchOrganizationDeletions,
+} from '../../schemas/organization-deletion/search-organization-deletion.schema.js';
 import {
   searchExportCheckpoints,
   searchIndexGenerations,
@@ -49,6 +53,7 @@ export class DrizzleSearchRebuildExportRepository implements SearchRebuildExport
           scope,
           eq(searchIndexGenerations.status, 'building'),
           isNotNull(searchIndexGenerations.engineCreatedAt),
+          isLiveOrganization(searchExportCheckpoints.organizationId),
         ),
       )
       .limit(1);
@@ -122,9 +127,32 @@ export class DrizzleSearchRebuildExportRepository implements SearchRebuildExport
     const result = await this.advance(input, 'organization', null);
     if (result !== 'applied') return result;
 
-    const checkpoints = input.organizationIds.flatMap((organizationId) =>
-      tenantSources.map((source) => ({ generationId: input.generationId, organizationId, source })),
-    );
+    // A roster page read before a tombstone committed never recreates the deleted organization.
+    const deleted =
+      input.organizationIds.length === 0
+        ? new Set<string>()
+        : new Set(
+            (
+              await this.db
+                .select({ organizationId: searchOrganizationDeletions.organizationId })
+                .from(searchOrganizationDeletions)
+                .where(
+                  and(
+                    inArray(searchOrganizationDeletions.organizationId, [...input.organizationIds]),
+                    isNotNull(searchOrganizationDeletions.deletedAt),
+                  ),
+                )
+            ).map((row) => row.organizationId.toLowerCase()),
+          );
+    const checkpoints = input.organizationIds
+      .filter((organizationId) => !deleted.has(organizationId.toLowerCase()))
+      .flatMap((organizationId) =>
+        tenantSources.map((source) => ({
+          generationId: input.generationId,
+          organizationId,
+          source,
+        })),
+      );
     if (checkpoints.length > 0) {
       await this.db.insert(searchExportCheckpoints).values(checkpoints).onConflictDoNothing();
     }

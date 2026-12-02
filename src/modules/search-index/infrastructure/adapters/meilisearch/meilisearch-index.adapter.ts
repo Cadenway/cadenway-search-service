@@ -477,6 +477,32 @@ export class MeilisearchIndexAdapter implements PaletteCandidateReader {
     );
   }
 
+  /** Deletes every document of one tenant by filter against the persisted generation identity. */
+  public async deleteOrganizationDocuments(
+    indexUid: string,
+    expectedCreatedAt: string,
+    organizationId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const organization = organizationKey(organizationId);
+    if (!generationCreatedAt.safeParse(expectedCreatedAt).success) {
+      throw new MeilisearchIndexError('invalid-request');
+    }
+    const path = this.indexPath(indexUid);
+    await this.withDeadline(signal, async (operationSignal) => {
+      await this.assertGeneration(path, indexUid, expectedCreatedAt, operationSignal);
+      await this.submitTask(
+        `${path}/documents/delete`,
+        'POST',
+        JSON.stringify({ filter: `organizationId = "${organization}"` }),
+        indexUid,
+        'documentDeletion',
+        operationSignal,
+      );
+      await this.assertGeneration(path, indexUid, expectedCreatedAt, operationSignal);
+    });
+  }
+
   private indexPath(indexUid: string): string {
     if (!indexIdentifier.test(indexUid)) throw new MeilisearchIndexError('invalid-request');
     return `indexes/${indexUid}`;

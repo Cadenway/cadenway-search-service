@@ -55,7 +55,37 @@ describe('appConfigSchema', () => {
           },
         ],
       },
+      SEARCH_ORGANIZATION_DELETION_ENABLED: false,
     });
+  });
+
+  it('requires Meilisearch and the Search authority settings to enable the organization deletion', () => {
+    const meilisearch = { MEILI_URL: 'http://meilisearch:7700', MEILI_API_KEY: 'search-key' };
+    expect(
+      loadConfig(appConfigSchema, {
+        ...complete,
+        ...authority,
+        ...meilisearch,
+        SEARCH_ORGANIZATION_DELETION_ENABLED: 'true',
+      }),
+    ).toMatchObject({ SEARCH_ORGANIZATION_DELETION_ENABLED: true });
+    expect(() =>
+      loadConfig(appConfigSchema, {
+        ...complete,
+        ...authority,
+        SEARCH_ORGANIZATION_DELETION_ENABLED: 'true',
+      }),
+    ).toThrow(/MEILI_URL/u);
+    expect(() =>
+      loadConfig(appConfigSchema, {
+        ...complete,
+        ...meilisearch,
+        SEARCH_ORGANIZATION_DELETION_ENABLED: 'true',
+      }),
+    ).toThrow(/ORGANIZATION_SERVICE_URL/u);
+    expect(() =>
+      loadConfig(appConfigSchema, { ...complete, SEARCH_ORGANIZATION_DELETION_ENABLED: 'yes' }),
+    ).toThrow(/SEARCH_ORGANIZATION_DELETION_ENABLED/u);
   });
 
   it('accepts the committed .env.example as it is', () => {

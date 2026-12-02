@@ -19,6 +19,10 @@ None.
 - `search_refresh_receipts` holds the durable event IDs recorded with those refreshes.
 - `search_terminal_advisories` records terminal broker deliveries by stream identity, consumer and
   sequence until the operator or a successful recovery resolves them.
+- `search_organization_deletions` keeps, per organization, the highest applied `deletionSequence`,
+  the permanent tombstone of a final deletion and the lease and completion of its erasure.
+- `search_organization_deletion_recovery` is the singleton cursor and next scan time of the
+  deleted-organization export.
 
 These tables belong to Search and use forced system-only row-level security. They contain no
 source resource contents.
@@ -34,6 +38,10 @@ candidate name or continuation is returned. The selected results and visible loo
 a final proof, and the route returns `private, no-store`. The cursor binds the user, organization,
 normalized query and last visible sort key. A new request can continue after an index promotion.
 
+Behind `SEARCH_ORGANIZATION_DELETION_ENABLED`, Search reads
+`GET /internal/v1/deleted-organizations` of organization-service as the system actor
+`search-service`, without an organization, one page of 100 at a time.
+
 ## Events emitted
 
 None.
@@ -45,9 +53,22 @@ and authorities are configured. The handlers record current-state invalidations,
 the event ID, organization, resource locators and stream sequence. An event replay uses the
 persisted receipt even after the corresponding refresh has been applied.
 
+Behind `SEARCH_ORGANIZATION_DELETION_ENABLED` (default false), Search consumes
+`organization.deletion-scheduled.v1`, `organization.deletion-cancelled.v1` and
+`organization.deleted.v1` through the durables
+`search-service__record-organization-deletion-scheduled-v1`,
+`search-service__record-organization-deletion-cancelled-v1` and
+`search-service__record-organization-deleted-v1`, from the start of the stream. A scheduling or a
+cancellation only records its `deletionSequence` when it is greater than the applied one: the
+membership proof already refuses the organization, and Search has no activity of its own to stop.
+`organization.deleted.v1` applies whatever the sequence, writes the tombstone and drops every
+later event of the organization. These durables are not part of the promotion sample.
+
 ## Invariants
 
 - The index is rebuildable from the owning services.
+- A deleted organization never returns to the index: event refreshes, roster pages, refresh and
+  parent claims and export claims of a tombstoned organization are dropped.
 - Projection keys include the organization and resource kind.
 - Index mutations complete only after Meilisearch confirms the corresponding task succeeded.
 - The worker confirms the durable stream and consumer identities of the active generation
@@ -92,6 +113,20 @@ minutes. The UID and creation identity stay recorded. An unbound candidate has n
 projection writes. Unbound and replaced identities are left for operator investigation.
 An operator creating a replacement must use a new UID. The engine's deletion endpoint takes a
 UID without a version precondition, so a UID is never reused.
+
+Organization erasure runs in its own worker. The tombstone transaction, under the rebuild control
+lock, deletes the organization's unclaimed pending refreshes and export checkpoints, and every row
+of a generation that no longer progresses. Rows held by a physical write claimed before the
+tombstone are left to their holder; the erasure waits, leased for two minutes and retried every
+30 seconds, until none remains. It then deletes the organization's documents by filter in every
+unpurged generation and waits for each Meilisearch task. A missing index counts as erased; a
+replaced index of a retired or abandoned generation is left to the operator, as its purge does.
+The erasure completes in a second locked transaction. Each step is idempotent and resumes after a
+restart from the unerased tombstone.
+
+The recovery scan pages the deleted-organization export from its persisted cursor, records each
+tombstone as a final deletion and, on the last page, keeps the cursor that produced it and scans
+again ten minutes later. The subscriptions start before the first page.
 
 ## Decisions
 

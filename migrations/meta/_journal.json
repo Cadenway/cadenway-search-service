@@ -50,6 +50,13 @@
       "when": 1795423175951,
       "tag": "0006_search_read_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796197924789,
+      "tag": "0007_search_organization_deletions",
+      "breakpoints": true
     }
   ]
 }

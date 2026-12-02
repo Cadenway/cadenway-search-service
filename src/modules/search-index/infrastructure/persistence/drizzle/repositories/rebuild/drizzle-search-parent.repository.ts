@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { SearchParentCheckpoint } from '../../../../../application/models/rebuild/search-parent-checkpoint.model.js';
 import type { SearchRefreshClaim } from '../../../../../application/models/rebuild/search-refresh-claim.model.js';
 import type { SearchRefreshTarget } from '../../../../../application/models/rebuild/search-refresh-target.model.js';
+import { isLiveOrganization } from '../../schemas/organization-deletion/search-organization-deletion.schema.js';
 import {
   searchIndexGenerations,
   searchPendingRefreshes,
@@ -45,6 +46,7 @@ export class DrizzleSearchParentRepository {
           sql`(${searchPendingRefreshes.nextAttemptAt} is null or ${searchPendingRefreshes.nextAttemptAt} <= statement_timestamp())`,
           inArray(searchIndexGenerations.status, ['active', 'building']),
           isNotNull(searchIndexGenerations.engineCreatedAt),
+          isLiveOrganization(searchPendingRefreshes.organizationId),
         ),
       )
       .orderBy(

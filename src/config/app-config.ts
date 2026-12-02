@@ -60,6 +60,10 @@ const authoritySettings = [
  *   required when Meilisearch is configured and optional together.
  * - `SEARCH_PALETTE_CURSOR_SECRET`: the optional base64url-encoded 32-byte key shared by
  *   Search replicas to authenticate palette cursors.
+ * - `SEARCH_ORGANIZATION_DELETION_ENABLED`: whether Search consumes the deletion events of
+ *   organization-service, erases the documents of a deleted organization and recovers missed
+ *   deletions from its export. Defaults to false. When true, Meilisearch and the Search authority
+ *   settings are required.
  *
  * `OTEL_EXPORTER_OTLP_ENDPOINT` is read by `telemetry.ts`, before the application exists.
  */
@@ -75,6 +79,7 @@ export type AppConfig = BaseConfig &
     readonly MEILI_URL?: string;
     readonly MEILI_API_KEY?: string;
     readonly SEARCH_PALETTE_CURSOR_SECRET?: string;
+    readonly SEARCH_ORGANIZATION_DELETION_ENABLED: boolean;
   };
 
 /**
@@ -128,6 +133,10 @@ export const appConfigSchema: z.ZodType<AppConfig> = z
         )
         .optional(),
     ),
+    SEARCH_ORGANIZATION_DELETION_ENABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
   })
   .superRefine((config, ctx): void => {
     const hasUrl = config.MEILI_URL !== undefined;
@@ -147,6 +156,18 @@ export const appConfigSchema: z.ZodType<AppConfig> = z
             code: 'custom',
             path: [key],
             message: 'Configure all Search authority settings together.',
+          });
+        }
+      }
+    }
+
+    if (config.SEARCH_ORGANIZATION_DELETION_ENABLED) {
+      for (const key of ['MEILI_URL', 'MEILI_API_KEY', ...authoritySettings] as const) {
+        if (config[key] === undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'Required when SEARCH_ORGANIZATION_DELETION_ENABLED is true.',
           });
         }
       }

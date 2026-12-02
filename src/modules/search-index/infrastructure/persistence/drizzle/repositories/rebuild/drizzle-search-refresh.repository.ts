@@ -5,6 +5,10 @@ import type { SearchRefreshClaim } from '../../../../../application/models/rebui
 import type { SearchRefreshTarget } from '../../../../../application/models/rebuild/search-refresh-target.model.js';
 import type { SearchRefreshTransaction } from '../../../../../application/ports/outbound/persistence/rebuild/search-refresh-transaction.port.js';
 import {
+  isLiveOrganization,
+  searchOrganizationDeletions,
+} from '../../schemas/organization-deletion/search-organization-deletion.schema.js';
+import {
   searchIndexGenerations,
   searchPendingRefreshes,
   searchRefreshReceipts,
@@ -33,12 +37,16 @@ export class DrizzleSearchRefreshRepository implements SearchRefreshTransaction 
       .onConflictDoNothing()
       .returning({ eventId: searchRefreshReceipts.eventId });
     if (receipt.length === 0) return;
+    const deleted = await this.deletedOrganizations(targets);
+    // A deleted organization's events are dropped; its tombstone outlives the receipt.
     const uniqueTargets = [
       ...new Map(
-        targets.map((target) => [
-          JSON.stringify([target.organizationId, target.kind, target.sourceId]),
-          target,
-        ]),
+        targets
+          .filter((target) => !deleted.has(target.organizationId.toLowerCase()))
+          .map((target) => [
+            JSON.stringify([target.organizationId, target.kind, target.sourceId]),
+            target,
+          ]),
       ).values(),
     ];
     if (uniqueTargets.length === 0) return;
@@ -101,6 +109,7 @@ export class DrizzleSearchRefreshRepository implements SearchRefreshTransaction 
           sql`(${searchPendingRefreshes.nextAttemptAt} is null or ${searchPendingRefreshes.nextAttemptAt} <= statement_timestamp())`,
           inArray(searchIndexGenerations.status, ['active', 'building']),
           isNotNull(searchIndexGenerations.engineCreatedAt),
+          isLiveOrganization(searchPendingRefreshes.organizationId),
         ),
       )
       .orderBy(
@@ -169,6 +178,23 @@ export class DrizzleSearchRefreshRepository implements SearchRefreshTransaction 
         updatedAt: new Date(),
       })
       .where(claimed);
+  }
+
+  private async deletedOrganizations(
+    targets: readonly SearchRefreshTarget[],
+  ): Promise<ReadonlySet<string>> {
+    const organizationIds = [...new Set(targets.map((target) => target.organizationId))];
+    if (organizationIds.length === 0) return new Set();
+    const rows = await this.db
+      .select({ organizationId: searchOrganizationDeletions.organizationId })
+      .from(searchOrganizationDeletions)
+      .where(
+        and(
+          inArray(searchOrganizationDeletions.organizationId, organizationIds),
+          isNotNull(searchOrganizationDeletions.deletedAt),
+        ),
+      );
+    return new Set(rows.map((row) => row.organizationId.toLowerCase()));
   }
   // #endregion
 }
