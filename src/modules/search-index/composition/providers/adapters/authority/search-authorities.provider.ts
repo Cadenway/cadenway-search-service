@@ -2,6 +2,7 @@ import { CONFIG, InternalHttpClient, InternalTokenSigner } from '@cadenway/nest-
 import type { FactoryProvider } from '@nestjs/common';
 
 import type { AppConfig } from '../../../../../../config/app-config.js';
+import type { SearchDeletedOrganizationReader } from '../../../../application/ports/outbound/http/organization-deletion/search-deleted-organization-reader.port.js';
 import type { SearchDelegatedAuthority } from '../../../../application/ports/outbound/http/authority/search-delegated-authority.port.js';
 import type { SearchSystemAuthority } from '../../../../application/ports/outbound/http/authority/search-system-authority.port.js';
 import { DocumentSearchAuthorityAdapter } from '../../../../infrastructure/adapters/authority/document-search-authority.adapter.js';
@@ -18,6 +19,9 @@ export interface SearchAuthorities {
 
   /** Current user and membership evidence for the command palette. */
   readonly delegated: SearchDelegatedAuthority;
+
+  /** System reads of the organizations deleted for good, for the deletion recovery. */
+  readonly deletedOrganizations: SearchDeletedOrganizationReader;
   // #endregion
 }
 
@@ -59,6 +63,9 @@ export const searchAuthoritiesProvider: FactoryProvider<SearchAuthorities | null
       delegated: {
         getMembership: organization.getMembership.bind(organization),
         resolveAccess: task.resolveAccess.bind(task),
+      },
+      deletedOrganizations: {
+        listDeletedOrganizations: organization.listDeletedOrganizations.bind(organization),
       },
     };
   },

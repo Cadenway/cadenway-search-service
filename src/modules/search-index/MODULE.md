@@ -19,6 +19,10 @@ None.
 - `search_refresh_receipts` holds the durable event IDs recorded with those refreshes.
 - `search_terminal_advisories` records terminal broker deliveries by stream identity, consumer and
   sequence until the operator or a successful recovery resolves them.
+- `search_organization_deletions` keeps, per organization, the highest applied `deletionSequence`,
+  the permanent tombstone of a final deletion and the lease and completion of its erasure.
+- `search_organization_deletion_recovery` is the singleton cursor and next scan time of the
+  deleted-organization export.
 
 These tables belong to Search and use forced system-only row-level security. They contain no
 source resource contents.
@@ -34,6 +38,10 @@ candidate name or continuation is returned. The selected results and visible loo
 a final proof, and the route returns `private, no-store`. The cursor binds the user, organization,
 normalized query and last visible sort key. A new request can continue after an index promotion.
 
+Behind `SEARCH_ORGANIZATION_DELETION_ENABLED`, Search reads
+`GET /internal/v1/deleted-organizations` of organization-service as the system actor
+`search-service`, without an organization, one page of 100 at a time.
+
 ## Events emitted
 
 None.
@@ -45,9 +53,22 @@ and authorities are configured. The handlers record current-state invalidations,
 the event ID, organization, resource locators and stream sequence. An event replay uses the
 persisted receipt even after the corresponding refresh has been applied.
 
+Behind `SEARCH_ORGANIZATION_DELETION_ENABLED` (default false), Search consumes
+`organization.deletion-scheduled.v1`, `organization.deletion-cancelled.v1` and
+`organization.deleted.v1` through the durables
+`search-service__record-organization-deletion-scheduled-v1`,
+`search-service__record-organization-deletion-cancelled-v1` and
+`search-service__record-organization-deleted-v1`, from the start of the stream. A scheduling or a
+cancellation only records its `deletionSequence` when it is greater than the applied one: the
+membership proof already refuses the organization, and Search has no activity of its own to stop.
+`organization.deleted.v1` applies whatever the sequence, writes the tombstone and drops every
+later event of the organization. These durables are not part of the promotion sample.
+
 ## Invariants
 
 - The index is rebuildable from the owning services.
+- A deleted organization never returns to the index: event refreshes, roster pages, refresh and
+  parent claims and export claims of a tombstoned organization are dropped.
 - Projection keys include the organization and resource kind.
 - Index mutations complete only after Meilisearch confirms the corresponding task succeeded.
 - The worker confirms the durable stream and consumer identities of the active generation
@@ -92,6 +113,41 @@ minutes. The UID and creation identity stay recorded. An unbound candidate has n
 projection writes. Unbound and replaced identities are left for operator investigation.
 An operator creating a replacement must use a new UID. The engine's deletion endpoint takes a
 UID without a version precondition, so a UID is never reused.
+
+Organization erasure runs in its own worker. The tombstone transaction, under the rebuild control
+lock, deletes the organization's unclaimed pending refreshes and export checkpoints, and every row
+of a generation that no longer progresses. Every writer that could re-create such rows (refresh
+recording, roster recording, refresh, parent and export claims) checks the tombstone inside its
+own transaction under the same lock, which the tombstone write holds exclusively, so this
+singleton row lock plays the role of a per-organization advisory lock.
+
+Each erasure attempt leases one due tombstone to a fresh token and counts the attempt; the lease,
+also the backoff of a failed attempt, doubles from two minutes up to one hour, and the oldest due
+tombstone goes first, so erasures never overlap and a failing one never blocks the others. A
+physical write claimed before the tombstone stays tracked and fenced in every generation,
+retired and abandoned included, until its holder settles it, its generation's index is purged, or
+its claim deadline has passed by a minute: the writer's operation is cancelled before that
+deadline, and an engine task it already submitted runs before the erasure's deletion, which the
+engine queues after it on the same index. The erasure waits and checks again every 30 seconds
+until no such claim remains, and never completes while one does. It then deletes the
+organization's documents by filter in every generation whose index is not purged, retired and
+abandoned ones included, and waits for each Meilisearch task. A missing index counts
+as erased; a replaced index of a retired or abandoned generation is left to the operator, as its
+purge does. Only the holder of the lease records the erasure as complete, in a second locked
+transaction, after a final purge pass that found nothing; a pass that still removed rows starts
+another attempt at once. Each step is idempotent and resumes after a restart from the unerased
+tombstone, before and independently of the export read.
+
+The recovery scan pages the deleted-organization export from its persisted cursor, records each
+tombstone as a final deletion and, on the last page, keeps the cursor that produced it and scans
+again ten minutes later. Once a day it restarts from the first page, since a tombstone can sort
+behind the saved cursor, and a saved cursor the export rejects (`400 request.invalid`) restarts it
+at once. The subscriptions start before the first page.
+
+Rollout: run every replica on this release before enabling `SEARCH_ORGANIZATION_DELETION_ENABLED`;
+an older replica neither checks the tombstone nor consumes the deletion events. Never roll back
+below this release while a deletion is pending (scheduled and not cancelled) or an erasure is
+unfinished (`search_organization_deletions` rows with `deleted_at` set and `erased_at` null).
 
 ## Decisions
 

@@ -13,6 +13,12 @@
 # The optional SEARCH_SERVICE_INTERNAL_TOKEN_PRIVATE_JWK enables the four signed outbound
 # connections. Their defaults use the owning services on the internal network.
 #
+# SEARCH_ORGANIZATION_DELETION_ENABLED (default false) consumes the deletion events of
+# organization-service, erases deleted organizations from the index and recovers missed deletions
+# from GET /internal/v1/deleted-organizations of ORGANIZATION_SERVICE_URL. It requires
+# SEARCH_SERVICE_INTERNAL_TOKEN_PRIVATE_JWK, which enables the organization-service URL above, and
+# SEARCH_SERVICE_MEILI_API_KEY. Enable it once every replica runs this release.
+#
 # SEARCH_SERVICE_MEILI_API_KEY authorizes this service's operations on search_* indexes.
 # The Meilisearch master key is only used by the engine and the operator that provisions keys.
 #
@@ -40,6 +46,7 @@ services:
       STORAGE_SERVICE_URL: ${SEARCH_SERVICE_INTERNAL_TOKEN_PRIVATE_JWK:+${STORAGE_SERVICE_URL:-http://storage-service:3015}}
       MEILI_URL: ${MEILI_URL}
       MEILI_API_KEY: ${SEARCH_SERVICE_MEILI_API_KEY:-}
+      SEARCH_ORGANIZATION_DELETION_ENABLED: ${SEARCH_ORGANIZATION_DELETION_ENABLED:-false}
     networks:
       - internal
     healthcheck:

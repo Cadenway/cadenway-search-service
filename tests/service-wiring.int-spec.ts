@@ -75,6 +75,8 @@ const platformTables = [
 const rebuildTables = [
   'search_export_checkpoints',
   'search_index_generations',
+  'search_organization_deletion_recovery',
+  'search_organization_deletions',
   'search_pending_refreshes',
   'search_rebuild_control',
   'search_refresh_receipts',
@@ -335,7 +337,7 @@ describe('search-service wiring', () => {
         tableowner: 'search_migrator',
       })),
     );
-    expect(journal.rows).toEqual([{ applied: 7 }]);
+    expect(journal.rows).toEqual([{ applied: 8 }]);
   });
 
   it('applies nothing when the migrator runs again', async () => {
@@ -344,7 +346,7 @@ describe('search-service wiring', () => {
     const journal = await migrator.query<{ applied: number }>(
       'select count(*)::int as applied from drizzle.__drizzle_migrations',
     );
-    expect(journal.rows).toEqual([{ applied: 7 }]);
+    expect(journal.rows).toEqual([{ applied: 8 }]);
   });
 
   it('upgrades an existing platform database while the old application can still use its data', async () => {
@@ -455,7 +457,7 @@ describe('search-service wiring', () => {
       const journal = await owner.query<{ applied: number }>(
         'select count(*)::int as applied from drizzle.__drizzle_migrations',
       );
-      expect(journal.rows).toEqual([{ applied: 7 }]);
+      expect(journal.rows).toEqual([{ applied: 8 }]);
       const control = await new SystemTransactionRunner(application).run((tx) =>
         tx.client.query('select id from search_rebuild_control'),
       );
@@ -1508,7 +1510,7 @@ describe('search-service wiring', () => {
     const journal = await migrator.query<{ applied: number }>(
       'select count(*)::int as applied from drizzle.__drizzle_migrations',
     );
-    expect(journal.rows).toEqual([{ applied: 7 }]);
+    expect(journal.rows).toEqual([{ applied: 8 }]);
   });
 
   it('redelivers a Search event after rollback and acknowledges it after its refresh commits', async () => {

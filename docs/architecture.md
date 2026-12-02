@@ -22,14 +22,14 @@ Business modules will follow the structure below as their capabilities are imple
 
 cadenway-search-service owns the search index. NestJS, its own PostgreSQL database (one database with a migrator role and an application role in the shared PostgreSQL of the VPS), events over NATS JetStream through `@cadenway/nest-messaging`, internal REST for the API gateway. Local port 3019.
 
-|            |                                                                                          |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| Data       | A search index only: it is rebuilt from the other services and is the source of nothing. |
-| API        | Search by text and id, filtered by the user's rights.                                    |
-| Emits      | nothing                                                                                  |
-| Listens to | `task.*`, `list.*`, `space.*`, `doc.*`, `member.*`                                       |
-| External   | Meilisearch, on the VPS.                                                                 |
-| Phase      | After the first version                                                                  |
+|            |                                                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data       | A search index only: it is rebuilt from the other services and is the source of nothing.                                                                  |
+| API        | Search by text and id, filtered by the user's rights.                                                                                                     |
+| Emits      | nothing                                                                                                                                                   |
+| Listens to | `task.*`, `list.*`, `space.*`, `doc.*`, `member.*`, `organization.deletion-scheduled.v1`, `organization.deletion-cancelled.v1`, `organization.deleted.v1` |
+| External   | Meilisearch, on the VPS.                                                                                                                                  |
+| Phase      | After the first version                                                                                                                                   |
 
 Created when database search is no longer enough.
 

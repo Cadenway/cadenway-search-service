@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 
 import type { AppConfig } from '../../config/app-config.js';
 import { searchAuthoritiesProvider } from './composition/providers/adapters/authority/search-authorities.provider.js';
+import { searchOrganizationDeletionProvider } from './composition/providers/adapters/organization-deletion/search-organization-deletion.provider.js';
 import { searchIndexEngineProvider } from './composition/providers/adapters/rebuild/search-index-engine.provider.js';
 import { searchRebuildLoopProvider } from './composition/providers/adapters/rebuild/search-rebuild-loop.provider.js';
 import { searchSourceSubscriptionsProvider } from './composition/providers/adapters/rebuild/search-source-subscriptions.provider.js';
@@ -19,6 +20,7 @@ import { SearchPaletteController } from './presentation/http/controllers/palette
     searchSourceSubscriptionsProvider,
     searchPaletteProvider,
     searchRebuildLoopProvider,
+    searchOrganizationDeletionProvider,
   ],
 })
 export class SearchIndexModule {
