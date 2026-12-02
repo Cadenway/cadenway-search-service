@@ -1,6 +1,6 @@
 import type { DatabaseSchema, TransactionDatabase } from '@cadenway/nest-common/database';
 import type { SQL } from 'drizzle-orm';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
 import type { SearchDeletionRecoveryPosition } from '../../../../../application/models/organization-deletion/search-deletion-recovery-position.model.js';
 import type { SearchErasureGeneration } from '../../../../../application/models/organization-deletion/search-erasure-generation.model.js';
@@ -16,6 +16,9 @@ import {
   searchIndexGenerations,
   searchPendingRefreshes,
 } from '../../schemas/rebuild/search-rebuild.schema.js';
+
+/** A claim settles one minute after its deadline, longer than any operation it bounds. */
+const settledBefore = sql`statement_timestamp() - interval '1 minute'`;
 
 /** Deletion state, erasure leases and recovery position under the rebuild control lock. */
 export class DrizzleSearchOrganizationDeletionRepository implements SearchOrganizationDeletionTransaction {
@@ -59,16 +62,19 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
       });
   }
 
-  /** Deletes unheld queue rows, and every row of a generation that no longer progresses. */
+  /**
+   * Deletes the queue rows whose physical write is settled: unclaimed rows, rows whose claim
+   * deadline passed more than a minute ago, and rows of a generation whose index is purged. A
+   * claim within its deadline stays tracked and fenced in every generation, retired and abandoned
+   * included: its writer may still submit an engine task. Past the deadline it no longer can (its
+   * operation is cancelled before the deadline), and an engine task it already submitted runs
+   * before the erasure's own deletion, which the engine queues after it on the same index.
+   */
   public async purgeOrganization(organizationId: string): Promise<SearchOrganizationPurge> {
-    const liveGenerations = this.db
+    const purgedGenerations = this.db
       .select({ id: searchIndexGenerations.id })
       .from(searchIndexGenerations)
-      .where(inArray(searchIndexGenerations.status, ['active', 'building']));
-    const buildingGenerations = this.db
-      .select({ id: searchIndexGenerations.id })
-      .from(searchIndexGenerations)
-      .where(eq(searchIndexGenerations.status, 'building'));
+      .where(isNotNull(searchIndexGenerations.purgedAt));
     const refreshes = await this.db
       .delete(searchPendingRefreshes)
       .where(
@@ -76,7 +82,8 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
           eq(searchPendingRefreshes.organizationId, organizationId),
           or(
             isNull(searchPendingRefreshes.claimToken),
-            notInArray(searchPendingRefreshes.generationId, liveGenerations),
+            sql`${searchPendingRefreshes.claimDeadline} <= ${settledBefore}`,
+            inArray(searchPendingRefreshes.generationId, purgedGenerations),
           ),
         ),
       )
@@ -88,7 +95,8 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
           eq(searchExportCheckpoints.organizationId, organizationId),
           or(
             isNull(searchExportCheckpoints.writeToken),
-            notInArray(searchExportCheckpoints.generationId, buildingGenerations),
+            sql`${searchExportCheckpoints.writeDeadline} <= ${settledBefore}`,
+            inArray(searchExportCheckpoints.generationId, purgedGenerations),
           ),
         ),
       )

@@ -271,8 +271,9 @@ describe('organization deletion', () => {
          (generation_id, organization_id, resource_kind, source_id, max_broker_sequence,
           claim_token, claim_deadline)
        values ($1, $2, 'task', 'CAD-482', 5, uuidv7(), now() + interval '30 seconds'),
-              ($1, $2, 'task', 'CAD-483', 6, null, null)`,
-      [activeId, atelierNordId],
+              ($1, $2, 'task', 'CAD-483', 6, null, null),
+              ($3, $2, 'task', 'CAD-484', 6, uuidv7(), now() + interval '30 seconds')`,
+      [activeId, atelierNordId, buildingId],
     );
     await record.execute({
       organizationId: atelierNordId,
@@ -282,16 +283,31 @@ describe('organization deletion', () => {
       await sql('select source_id from search_pending_refreshes where organization_id = $1', [
         atelierNordId,
       ]),
-    ).toEqual([{ source_id: 'CAD-482' }]);
+    ).toEqual([{ source_id: 'CAD-482' }, { source_id: 'CAD-484' }]);
 
     const attempt = (): ReturnType<EraseDeletedOrganization['execute']> =>
       erase.execute({ token: randomUUID(), retryAt: new Date(Date.now() - 1_000) });
     await expect(attempt()).resolves.toBe('waiting');
     expect(await indexedSources(activeUid, atelierNordId)).toEqual(['CAD-482']);
 
-    // The holder settles its write, then the erasure resumes.
-    await sql('delete from search_pending_refreshes where organization_id = $1', [atelierNordId]);
+    // The holder of the live claim settles its write; the claim in the retired generation still
+    // holds the erasure until its deadline has passed by a minute.
+    await sql(
+      'delete from search_pending_refreshes where organization_id = $1 and generation_id = $2',
+      [atelierNordId, activeId],
+    );
+    await expect(attempt()).resolves.toBe('waiting');
+    await sql(
+      `update search_pending_refreshes set claim_deadline = now() - interval '2 minutes'
+       where organization_id = $1`,
+      [atelierNordId],
+    );
     await expect(attempt()).resolves.toBe('erased');
+    expect(
+      await sql('select source_id from search_pending_refreshes where organization_id = $1', [
+        atelierNordId,
+      ]),
+    ).toEqual([]);
     expect(await indexedSources(activeUid, atelierNordId)).toEqual([]);
     expect(await indexedSources(retiredUid, atelierNordId)).toEqual([]);
     expect(await indexedSources(activeUid, otherOrganizationId)).toEqual(['CAD-482']);

@@ -123,10 +123,15 @@ singleton row lock plays the role of a per-organization advisory lock.
 
 Each erasure attempt leases one due tombstone to a fresh token and counts the attempt; the lease,
 also the backoff of a failed attempt, doubles from two minutes up to one hour, and the oldest due
-tombstone goes first, so erasures never overlap and a failing one never blocks the others. Rows
-held by a physical write claimed before the tombstone are left to their holder; the erasure waits
-and checks again every 30 seconds until none remains. It then deletes the organization's documents
-by filter in every unpurged generation and waits for each Meilisearch task. A missing index counts
+tombstone goes first, so erasures never overlap and a failing one never blocks the others. A
+physical write claimed before the tombstone stays tracked and fenced in every generation,
+retired and abandoned included, until its holder settles it, its generation's index is purged, or
+its claim deadline has passed by a minute: the writer's operation is cancelled before that
+deadline, and an engine task it already submitted runs before the erasure's deletion, which the
+engine queues after it on the same index. The erasure waits and checks again every 30 seconds
+until no such claim remains, and never completes while one does. It then deletes the
+organization's documents by filter in every generation whose index is not purged, retired and
+abandoned ones included, and waits for each Meilisearch task. A missing index counts
 as erased; a replaced index of a retired or abandoned generation is left to the operator, as its
 purge does. Only the holder of the lease records the erasure as complete, in a second locked
 transaction, after a final purge pass that found nothing; a pass that still removed rows starts
