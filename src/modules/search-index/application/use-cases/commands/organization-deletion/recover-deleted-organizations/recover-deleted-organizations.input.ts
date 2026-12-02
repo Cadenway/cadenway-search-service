@@ -7,6 +7,9 @@ export interface RecoverDeletedOrganizationsInput {
   /** Next scan once the last page is read. */
   readonly rescanAt: Date;
 
+  /** Next full rescan from the first page, set when this scan starts one. */
+  readonly nextFullScanAt: Date;
+
   /** Cancels the organization-service call on shutdown or timeout. */
   readonly signal?: AbortSignal;
   // #endregion

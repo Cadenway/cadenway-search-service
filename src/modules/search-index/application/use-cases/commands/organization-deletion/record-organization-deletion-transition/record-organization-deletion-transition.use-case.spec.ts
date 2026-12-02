@@ -27,7 +27,7 @@ function fixture(initial: OrganizationDeletionState | null): {
     }),
     purgeOrganization: vi
       .fn<SearchOrganizationDeletionTransaction['purgeOrganization']>()
-      .mockResolvedValue(true),
+      .mockResolvedValue({ removed: 0, held: false }),
   };
   const useCase = new RecordOrganizationDeletionTransition({
     run: (work) => work(transaction as unknown as SearchOrganizationDeletionTransaction),

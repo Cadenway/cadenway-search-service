@@ -116,17 +116,33 @@ UID without a version precondition, so a UID is never reused.
 
 Organization erasure runs in its own worker. The tombstone transaction, under the rebuild control
 lock, deletes the organization's unclaimed pending refreshes and export checkpoints, and every row
-of a generation that no longer progresses. Rows held by a physical write claimed before the
-tombstone are left to their holder; the erasure waits, leased for two minutes and retried every
-30 seconds, until none remains. It then deletes the organization's documents by filter in every
-unpurged generation and waits for each Meilisearch task. A missing index counts as erased; a
-replaced index of a retired or abandoned generation is left to the operator, as its purge does.
-The erasure completes in a second locked transaction. Each step is idempotent and resumes after a
-restart from the unerased tombstone.
+of a generation that no longer progresses. Every writer that could re-create such rows (refresh
+recording, roster recording, refresh, parent and export claims) checks the tombstone inside its
+own transaction under the same lock, which the tombstone write holds exclusively, so this
+singleton row lock plays the role of a per-organization advisory lock.
+
+Each erasure attempt leases one due tombstone to a fresh token and counts the attempt; the lease,
+also the backoff of a failed attempt, doubles from two minutes up to one hour, and the oldest due
+tombstone goes first, so erasures never overlap and a failing one never blocks the others. Rows
+held by a physical write claimed before the tombstone are left to their holder; the erasure waits
+and checks again every 30 seconds until none remains. It then deletes the organization's documents
+by filter in every unpurged generation and waits for each Meilisearch task. A missing index counts
+as erased; a replaced index of a retired or abandoned generation is left to the operator, as its
+purge does. Only the holder of the lease records the erasure as complete, in a second locked
+transaction, after a final purge pass that found nothing; a pass that still removed rows starts
+another attempt at once. Each step is idempotent and resumes after a restart from the unerased
+tombstone, before and independently of the export read.
 
 The recovery scan pages the deleted-organization export from its persisted cursor, records each
 tombstone as a final deletion and, on the last page, keeps the cursor that produced it and scans
-again ten minutes later. The subscriptions start before the first page.
+again ten minutes later. Once a day it restarts from the first page, since a tombstone can sort
+behind the saved cursor, and a saved cursor the export rejects (`400 request.invalid`) restarts it
+at once. The subscriptions start before the first page.
+
+Rollout: run every replica on this release before enabling `SEARCH_ORGANIZATION_DELETION_ENABLED`;
+an older replica neither checks the tombstone nor consumes the deletion events. Never roll back
+below this release while a deletion is pending (scheduled and not cancelled) or an erasure is
+unfinished (`search_organization_deletions` rows with `deleted_at` set and `erased_at` null).
 
 ## Decisions
 

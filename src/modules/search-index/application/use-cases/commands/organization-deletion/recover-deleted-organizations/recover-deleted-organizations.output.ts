@@ -1,2 +1,2 @@
-/** Whether a page was read, and whether more pages follow at once. */
-export type RecoverDeletedOrganizationsOutput = 'idle' | 'continued' | 'caught-up';
+/** Whether a page was read, whether more pages follow at once, or the scan restarted. */
+export type RecoverDeletedOrganizationsOutput = 'idle' | 'continued' | 'caught-up' | 'restarted';

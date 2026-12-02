@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { CONFIG } from '@cadenway/nest-common';
 import { SystemTransactionRunner } from '@cadenway/nest-common/database';
 import type { DatabaseSchema } from '@cadenway/nest-common/database';
@@ -21,7 +23,7 @@ import { SEARCH_AUTHORITIES } from '../../../tokens/authority/search-authorities
 import { SEARCH_INDEX_ENGINE } from '../../../tokens/rebuild/search-index-engine.token.js';
 import type { SearchAuthorities } from '../authority/search-authorities.provider.js';
 
-/** Lease of one erasure or recovery attempt; a failed attempt retries after it. */
+/** Lease of one recovery page; a failed read retries after it. Erasures lease in the database. */
 const leaseMs = 120_000;
 
 /** Wait before checking again whether a held physical write of the organization settled. */
@@ -29,6 +31,9 @@ const heldWriteRetryMs = 30_000;
 
 /** Interval between two scans of the deleted-organization export once caught up. */
 const rescanMs = 600_000;
+
+/** Interval between two full rescans from the first page of the export. */
+const fullRescanMs = 86_400_000;
 
 /** Interval between two passes while nothing is due. */
 const idleDelayMs = 5_000;
@@ -101,27 +106,29 @@ class SearchOrganizationDeletionWorker
     if (operations === null) return;
     let delay = idleDelayMs;
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(60_000)]);
+    // Unfinished erasures resume from their tombstones before, and whatever happens to, the
+    // export read.
     try {
-      const now = Date.now();
-      const recovery = await operations.recover.execute({
-        leaseUntil: new Date(now + leaseMs),
-        rescanAt: new Date(now + rescanMs),
-        signal,
-      });
-      if (recovery === 'continued') delay = 25;
-    } catch (error: unknown) {
-      this.warn('Search deletion recovery failed', error);
-    }
-    try {
-      const now = Date.now();
       const erasure = await operations.erase.execute({
-        leaseUntil: new Date(now + leaseMs),
-        retryAt: new Date(now + heldWriteRetryMs),
+        token: randomUUID(),
+        retryAt: new Date(Date.now() + heldWriteRetryMs),
         signal,
       });
       if (erasure === 'erased') delay = 25;
     } catch (error: unknown) {
       this.warn('Search organization erasure failed', error);
+    }
+    try {
+      const now = Date.now();
+      const recovery = await operations.recover.execute({
+        leaseUntil: new Date(now + leaseMs),
+        rescanAt: new Date(now + rescanMs),
+        nextFullScanAt: new Date(now + fullRescanMs),
+        signal,
+      });
+      if (recovery === 'continued' || recovery === 'restarted') delay = 25;
+    } catch (error: unknown) {
+      this.warn('Search deletion recovery failed', error);
     } finally {
       this.schedule(delay);
     }

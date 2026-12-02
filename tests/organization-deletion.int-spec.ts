@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +8,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { SearchAuthorityReadError } from '../src/modules/search-index/domain/errors/authority/search-authority-read.error.js';
 import type { SearchDeletedOrganizationReader } from '../src/modules/search-index/application/ports/outbound/http/organization-deletion/search-deleted-organization-reader.port.js';
 import { EraseDeletedOrganization } from '../src/modules/search-index/application/use-cases/commands/organization-deletion/erase-deleted-organization/erase-deleted-organization.use-case.js';
 import { RecordOrganizationDeletionTransition } from '../src/modules/search-index/application/use-cases/commands/organization-deletion/record-organization-deletion-transition/record-organization-deletion-transition.use-case.js';
@@ -283,10 +285,7 @@ describe('organization deletion', () => {
     ).toEqual([{ source_id: 'CAD-482' }]);
 
     const attempt = (): ReturnType<EraseDeletedOrganization['execute']> =>
-      erase.execute({
-        leaseUntil: new Date(Date.now() + 120_000),
-        retryAt: new Date(Date.now() - 1_000),
-      });
+      erase.execute({ token: randomUUID(), retryAt: new Date(Date.now() - 1_000) });
     await expect(attempt()).resolves.toBe('waiting');
     expect(await indexedSources(activeUid, atelierNordId)).toEqual(['CAD-482']);
 
@@ -299,11 +298,11 @@ describe('organization deletion', () => {
     expect(await indexedSources(retiredUid, otherOrganizationId)).toEqual(['CAD-482']);
     expect(
       await sql(
-        `select erased_at is not null as erased, next_attempt_at from search_organization_deletions
-         where organization_id = $1`,
+        `select erased_at is not null as erased, next_attempt_at, attempts, erasure_token
+         from search_organization_deletions where organization_id = $1`,
         [atelierNordId],
       ),
-    ).toEqual([{ erased: true, next_attempt_at: null }]);
+    ).toEqual([{ erased: true, next_attempt_at: null, attempts: 0, erasure_token: null }]);
     await expect(attempt()).resolves.toBe('idle');
 
     // A resumed attempt after a crash repeats the deletion harmlessly.
@@ -330,7 +329,9 @@ describe('organization deletion', () => {
       SearchDeletedOrganizationReader['listDeletedOrganizations']
     >((query) => {
       const page = pages.get(query.cursor);
-      return page ? Promise.resolve(page) : Promise.reject(new Error('Unknown cursor.'));
+      return page
+        ? Promise.resolve(page)
+        : Promise.reject(new SearchAuthorityReadError('invalid-request'));
     });
     const recover = new RecoverDeletedOrganizations(
       new DrizzleSearchOrganizationDeletionUnitOfWork(system),
@@ -346,6 +347,7 @@ describe('organization deletion', () => {
       recover.execute({
         leaseUntil: new Date(Date.now() + 120_000),
         rescanAt: new Date(Date.now() + 600_000),
+        nextFullScanAt: new Date(Date.now() + 86_400_000),
       });
 
     await expect(scan()).resolves.toBe('continued');
@@ -378,5 +380,60 @@ describe('organization deletion', () => {
       { cursor: 'after-studio-pivot', limit: 100 },
       undefined,
     );
+
+    // The daily full rescan starts again from the first page.
+    await sql(
+      'update search_organization_deletion_recovery set next_scan_at = now(), next_full_scan_at = now()',
+    );
+    await expect(scan()).resolves.toBe('continued');
+    expect(listDeletedOrganizations).toHaveBeenLastCalledWith({ limit: 100 }, undefined);
+    expect(
+      await sql(
+        `select next_full_scan_at > now() + interval '23 hours' as scheduled
+         from search_organization_deletion_recovery`,
+      ),
+    ).toEqual([{ scheduled: true }]);
+
+    // A saved cursor the export rejects restarts the scan from the first page.
+    await sql(
+      `update search_organization_deletion_recovery set cursor = 'expired-cursor', next_scan_at = now()`,
+    );
+    await expect(scan()).resolves.toBe('restarted');
+    expect(await sql('select cursor from search_organization_deletion_recovery')).toEqual([
+      { cursor: null },
+    ]);
+  });
+
+  it('leases each erasure to one attempt, with a backoff that never blocks the others', async () => {
+    const studioPivotId = '019a5f40-2b6d-7e1a-8c3f-5d7e9a1b3c50';
+    for (const organizationId of [atelierNordId, studioPivotId]) {
+      await record.execute({ organizationId, transition: { kind: 'deleted', sequence: 2 } });
+    }
+    const unitOfWork = new DrizzleSearchOrganizationDeletionUnitOfWork(system);
+    const crashed = randomUUID();
+    const first = await unitOfWork.run((transaction) => transaction.claimNextErasure(crashed));
+    expect(
+      await sql(
+        `select attempts, next_attempt_at > now() + interval '1 minute' as leased
+         from search_organization_deletions where organization_id = $1`,
+        [first],
+      ),
+    ).toEqual([{ attempts: 1, leased: true }]);
+    // The crashed attempt keeps its lease; the next attempt takes the other organization.
+    const second = await unitOfWork.run((transaction) =>
+      transaction.claimNextErasure(randomUUID()),
+    );
+    expect([first, second].sort()).toEqual([atelierNordId, studioPivotId].sort());
+    await expect(
+      unitOfWork.run((transaction) => transaction.claimNextErasure(randomUUID())),
+    ).resolves.toBeNull();
+    if (first === null) throw new Error('Expected a leased erasure.');
+    // Only the holder of the lease may record the erasure.
+    await expect(
+      unitOfWork.run((transaction) => transaction.completeErasure(first, randomUUID())),
+    ).resolves.toBe(false);
+    await expect(
+      unitOfWork.run((transaction) => transaction.completeErasure(first, crashed)),
+    ).resolves.toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "21cf87c7-b056-46a6-848d-7465ddac7d7d",
+  "id": "b64fa839-264b-444d-af15-52d63867d146",
   "prevId": "3c7d2df7-6fd2-40f0-9c47-dc4761b53500",
   "version": "7",
   "dialect": "postgresql",
@@ -403,6 +403,13 @@
           "notNull": true,
           "default": "now()"
         },
+        "next_full_scan_at": {
+          "name": "next_full_scan_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -474,6 +481,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "erasure_token": {
+          "name": "erasure_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -531,6 +551,10 @@
         "search_organization_deletions_sequence_check": {
           "name": "search_organization_deletions_sequence_check",
           "value": "\"search_organization_deletions\".\"deletion_sequence\" between 0 and 9007199254740991"
+        },
+        "search_organization_deletions_attempts_check": {
+          "name": "search_organization_deletions_attempts_check",
+          "value": "\"search_organization_deletions\".\"attempts\" between 0 and 1000000"
         },
         "search_organization_deletions_erasure_check": {
           "name": "search_organization_deletions_erasure_check",

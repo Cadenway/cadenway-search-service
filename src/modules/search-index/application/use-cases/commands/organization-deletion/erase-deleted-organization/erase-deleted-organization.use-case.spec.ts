@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SearchErasureGeneration } from '../../../../models/organization-deletion/search-erasure-generation.model.js';
+import type { SearchOrganizationPurge } from '../../../../models/organization-deletion/search-organization-purge.model.js';
 import type { SearchOrganizationDeletionTransaction } from '../../../../ports/outbound/persistence/organization-deletion/search-organization-deletion-transaction.port.js';
 import type { SearchOrganizationEraserPort } from '../../../../ports/outbound/search/organization-deletion/search-organization-eraser.port.js';
 
@@ -20,18 +21,23 @@ const retired: SearchErasureGeneration = {
   live: false,
 };
 const input = {
-  leaseUntil: new Date('2026-12-20T09:02:00Z'),
+  token: '019a7a10-0000-7000-8000-000000000001',
   retryAt: new Date('2026-12-20T09:00:30Z'),
 };
+const clean: SearchOrganizationPurge = { removed: 0, held: false };
 
-function fixture(settled: readonly boolean[], claimed: string | null = atelierNordId) {
-  const settlements = [...settled];
+function fixture(
+  purges: readonly SearchOrganizationPurge[],
+  claimed: string | null = atelierNordId,
+  completed = true,
+) {
+  const results = [...purges];
   const transaction = {
     claimNextErasure: vi.fn(() => Promise.resolve(claimed)),
-    purgeOrganization: vi.fn(() => Promise.resolve(settlements.shift() ?? true)),
+    purgeOrganization: vi.fn(() => Promise.resolve(results.shift() ?? clean)),
     listErasureGenerations: vi.fn(() => Promise.resolve([active, retired])),
     deferErasure: vi.fn(() => Promise.resolve()),
-    completeErasure: vi.fn(() => Promise.resolve()),
+    completeErasure: vi.fn(() => Promise.resolve(completed)),
   };
   const erase = vi.fn<SearchOrganizationEraserPort['erase']>().mockResolvedValue(undefined);
   const useCase = new EraseDeletedOrganization(
@@ -49,16 +55,20 @@ describe('EraseDeletedOrganization', () => {
   });
 
   it('waits while a worker still holds a physical write of the organization', async () => {
-    const { useCase, transaction, erase } = fixture([false]);
+    const { useCase, transaction, erase } = fixture([{ removed: 1, held: true }]);
     await expect(useCase.execute(input)).resolves.toBe('waiting');
-    expect(transaction.claimNextErasure).toHaveBeenCalledWith(input.leaseUntil);
-    expect(transaction.deferErasure).toHaveBeenCalledExactlyOnceWith(atelierNordId, input.retryAt);
+    expect(transaction.claimNextErasure).toHaveBeenCalledWith(input.token);
+    expect(transaction.deferErasure).toHaveBeenCalledExactlyOnceWith(
+      atelierNordId,
+      input.token,
+      input.retryAt,
+    );
     expect(erase).not.toHaveBeenCalled();
     expect(transaction.completeErasure).not.toHaveBeenCalled();
   });
 
-  it('erases every unpurged generation before recording the erasure', async () => {
-    const { useCase, transaction, erase } = fixture([true, true]);
+  it('erases every unpurged generation, then completes after a pass that found nothing', async () => {
+    const { useCase, transaction, erase } = fixture([{ removed: 3, held: false }, clean]);
     await expect(useCase.execute(input)).resolves.toBe('erased');
     expect(
       erase.mock.calls.map(([generation, organizationId]) => [generation, organizationId]),
@@ -66,11 +76,27 @@ describe('EraseDeletedOrganization', () => {
       [active, atelierNordId],
       [retired, atelierNordId],
     ]);
-    expect(transaction.completeErasure).toHaveBeenCalledExactlyOnceWith(atelierNordId);
+    expect(transaction.completeErasure).toHaveBeenCalledExactlyOnceWith(atelierNordId, input.token);
   });
 
-  it('keeps the lease after an engine failure so the erasure resumes later', async () => {
-    const { useCase, transaction, erase } = fixture([true]);
+  it('runs another pass at once when the final pass still removed rows', async () => {
+    const { useCase, transaction } = fixture([clean, { removed: 1, held: false }]);
+    await expect(useCase.execute(input)).resolves.toBe('waiting');
+    expect(transaction.completeErasure).not.toHaveBeenCalled();
+    expect(transaction.deferErasure).toHaveBeenCalledExactlyOnceWith(
+      atelierNordId,
+      input.token,
+      expect.any(Date),
+    );
+  });
+
+  it('records nothing when another attempt took over the lease', async () => {
+    const { useCase } = fixture([clean, clean], atelierNordId, false);
+    await expect(useCase.execute(input)).resolves.toBe('waiting');
+  });
+
+  it('keeps the lease after an engine failure so the erasure resumes after its backoff', async () => {
+    const { useCase, transaction, erase } = fixture([clean]);
     const failure = new Error('engine unavailable');
     erase.mockRejectedValueOnce(failure);
     await expect(useCase.execute(input)).rejects.toBe(failure);

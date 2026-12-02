@@ -1,8 +1,8 @@
-/** Timing and cancellation of one erasure attempt. */
+/** Lease and timing of one erasure attempt. */
 export interface EraseDeletedOrganizationInput {
   // #region Properties
-  /** End of the lease of the claimed organization; a failed attempt retries after it. */
-  readonly leaseUntil: Date;
+  /** Unique token of this attempt; only its holder may record the erasure as complete. */
+  readonly token: string;
 
   /** Next attempt while a worker still holds a physical write of the organization. */
   readonly retryAt: Date;

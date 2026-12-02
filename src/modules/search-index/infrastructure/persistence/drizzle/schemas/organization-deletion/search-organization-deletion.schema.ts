@@ -28,6 +28,8 @@ export const searchOrganizationDeletions = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     erasedAt: timestamp('erased_at', { withTimezone: true }),
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    attempts: integer('attempts').default(0).notNull(),
+    erasureToken: uuid('erasure_token'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
@@ -37,6 +39,10 @@ export const searchOrganizationDeletions = pgTable(
     check(
       'search_organization_deletions_sequence_check',
       sql`${table.deletionSequence} between 0 and 9007199254740991`,
+    ),
+    check(
+      'search_organization_deletions_attempts_check',
+      sql`${table.attempts} between 0 and 1000000`,
     ),
     check(
       'search_organization_deletions_erasure_check',
@@ -56,6 +62,7 @@ export const searchOrganizationDeletionRecovery = pgTable(
     id: integer('id').primaryKey(),
     cursor: text('cursor'),
     nextScanAt: timestamp('next_scan_at', { withTimezone: true }).defaultNow().notNull(),
+    nextFullScanAt: timestamp('next_full_scan_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [

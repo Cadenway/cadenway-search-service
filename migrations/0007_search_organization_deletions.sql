@@ -2,6 +2,7 @@ CREATE TABLE "search_organization_deletion_recovery" (
 	"id" integer PRIMARY KEY NOT NULL,
 	"cursor" text,
 	"next_scan_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"next_full_scan_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "search_organization_deletion_recovery_singleton_check" CHECK ("search_organization_deletion_recovery"."id" = 1),
 	CONSTRAINT "search_organization_deletion_recovery_cursor_check" CHECK ("search_organization_deletion_recovery"."cursor" is null or length("search_organization_deletion_recovery"."cursor") between 1 and 1024)
@@ -14,8 +15,11 @@ CREATE TABLE "search_organization_deletions" (
 	"deleted_at" timestamp with time zone,
 	"erased_at" timestamp with time zone,
 	"next_attempt_at" timestamp with time zone,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"erasure_token" uuid,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "search_organization_deletions_sequence_check" CHECK ("search_organization_deletions"."deletion_sequence" between 0 and 9007199254740991),
+	CONSTRAINT "search_organization_deletions_attempts_check" CHECK ("search_organization_deletions"."attempts" between 0 and 1000000),
 	CONSTRAINT "search_organization_deletions_erasure_check" CHECK ("search_organization_deletions"."erased_at" is null or "search_organization_deletions"."deleted_at" is not null)
 );
 --> statement-breakpoint

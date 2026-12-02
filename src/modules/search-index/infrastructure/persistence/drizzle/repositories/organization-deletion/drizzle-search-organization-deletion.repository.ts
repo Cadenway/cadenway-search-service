@@ -1,8 +1,10 @@
 import type { DatabaseSchema, TransactionDatabase } from '@cadenway/nest-common/database';
+import type { SQL } from 'drizzle-orm';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 
 import type { SearchDeletionRecoveryPosition } from '../../../../../application/models/organization-deletion/search-deletion-recovery-position.model.js';
 import type { SearchErasureGeneration } from '../../../../../application/models/organization-deletion/search-erasure-generation.model.js';
+import type { SearchOrganizationPurge } from '../../../../../application/models/organization-deletion/search-organization-purge.model.js';
 import type { SearchOrganizationDeletionTransaction } from '../../../../../application/ports/outbound/persistence/organization-deletion/search-organization-deletion-transaction.port.js';
 import type { OrganizationDeletionState } from '../../../../../domain/value-objects/organization-deletion/organization-deletion-state.value-object.js';
 import {
@@ -58,7 +60,7 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
   }
 
   /** Deletes unheld queue rows, and every row of a generation that no longer progresses. */
-  public async purgeOrganization(organizationId: string): Promise<boolean> {
+  public async purgeOrganization(organizationId: string): Promise<SearchOrganizationPurge> {
     const liveGenerations = this.db
       .select({ id: searchIndexGenerations.id })
       .from(searchIndexGenerations)
@@ -67,7 +69,7 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
       .select({ id: searchIndexGenerations.id })
       .from(searchIndexGenerations)
       .where(eq(searchIndexGenerations.status, 'building'));
-    await this.db
+    const refreshes = await this.db
       .delete(searchPendingRefreshes)
       .where(
         and(
@@ -77,8 +79,9 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
             notInArray(searchPendingRefreshes.generationId, liveGenerations),
           ),
         ),
-      );
-    await this.db
+      )
+      .returning({ generationId: searchPendingRefreshes.generationId });
+    const checkpoints = await this.db
       .delete(searchExportCheckpoints)
       .where(
         and(
@@ -88,7 +91,8 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
             notInArray(searchExportCheckpoints.generationId, buildingGenerations),
           ),
         ),
-      );
+      )
+      .returning({ generationId: searchExportCheckpoints.generationId });
     const heldRefreshes = await this.db
       .select({ generationId: searchPendingRefreshes.generationId })
       .from(searchPendingRefreshes)
@@ -99,11 +103,18 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
       .from(searchExportCheckpoints)
       .where(eq(searchExportCheckpoints.organizationId, organizationId))
       .limit(1);
-    return heldRefreshes.length === 0 && heldExports.length === 0;
+    return {
+      removed: refreshes.length + checkpoints.length,
+      held: heldRefreshes.length !== 0 || heldExports.length !== 0,
+    };
   }
 
-  /** Takes the oldest due tombstone whose erasure is not complete. */
-  public async claimNextErasure(leaseUntil: Date): Promise<string | null> {
+  /**
+   * Takes the oldest due tombstone whose erasure is not complete, leases it to `token` and counts
+   * the attempt. The lease, which is also the backoff of a failed attempt, doubles from two
+   * minutes with each attempt up to one hour.
+   */
+  public async claimNextErasure(token: string): Promise<string | null> {
     const rows = await this.db
       .select({ organizationId: searchOrganizationDeletions.organizationId })
       .from(searchOrganizationDeletions)
@@ -126,7 +137,15 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
       .limit(1);
     const organizationId = rows[0]?.organizationId;
     if (organizationId === undefined) return null;
-    await this.deferErasure(organizationId, leaseUntil);
+    await this.db
+      .update(searchOrganizationDeletions)
+      .set({
+        erasureToken: token,
+        attempts: sql`least(${searchOrganizationDeletions.attempts} + 1, 1000000)`,
+        nextAttemptAt: sql`statement_timestamp() + least(interval '2 minutes' * power(2, least(${searchOrganizationDeletions.attempts}, 5)), interval '1 hour')`,
+        updatedAt: sql`statement_timestamp()`,
+      })
+      .where(eq(searchOrganizationDeletions.organizationId, organizationId));
     return organizationId;
   }
 
@@ -154,42 +173,44 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
     );
   }
 
-  /** Moves the next attempt of an unerased tombstone. */
-  public async deferErasure(organizationId: string, retryAt: Date): Promise<void> {
+  /** Moves the next attempt of an unerased tombstone still leased to `token`. */
+  public async deferErasure(organizationId: string, token: string, retryAt: Date): Promise<void> {
     await this.db
       .update(searchOrganizationDeletions)
       .set({ nextAttemptAt: retryAt, updatedAt: sql`statement_timestamp()` })
-      .where(
-        and(
-          eq(searchOrganizationDeletions.organizationId, organizationId),
-          isNull(searchOrganizationDeletions.erasedAt),
-        ),
-      );
+      .where(this.leasedTo(organizationId, token));
   }
 
-  /** Marks the tombstone erased; it stays to drop any later event of the organization. */
-  public async completeErasure(organizationId: string): Promise<void> {
-    await this.db
+  /** Marks the tombstone erased for the lease holder; it stays to drop any later event. */
+  public async completeErasure(organizationId: string, token: string): Promise<boolean> {
+    const rows = await this.db
       .update(searchOrganizationDeletions)
       .set({
         erasedAt: sql`statement_timestamp()`,
         nextAttemptAt: null,
+        attempts: 0,
+        erasureToken: null,
         updatedAt: sql`statement_timestamp()`,
       })
-      .where(
-        and(
-          eq(searchOrganizationDeletions.organizationId, organizationId),
-          isNotNull(searchOrganizationDeletions.deletedAt),
-          isNull(searchOrganizationDeletions.erasedAt),
-        ),
-      );
+      .where(this.leasedTo(organizationId, token))
+      .returning({ organizationId: searchOrganizationDeletions.organizationId });
+    return rows.length === 1;
   }
 
-  /** Leases the singleton scan position when its next scan is due. */
-  public async claimRecoveryScan(leaseUntil: Date): Promise<SearchDeletionRecoveryPosition | null> {
+  /** Leases the singleton scan position when its next scan is due, from the start once a day. */
+  public async claimRecoveryScan(
+    leaseUntil: Date,
+    nextFullScanAt: Date,
+  ): Promise<SearchDeletionRecoveryPosition | null> {
+    const fullScanDue = sql`${searchOrganizationDeletionRecovery.nextFullScanAt} <= statement_timestamp()`;
     const rows = await this.db
       .update(searchOrganizationDeletionRecovery)
-      .set({ nextScanAt: leaseUntil, updatedAt: sql`statement_timestamp()` })
+      .set({
+        nextScanAt: leaseUntil,
+        cursor: sql`case when ${fullScanDue} then null else ${searchOrganizationDeletionRecovery.cursor} end`,
+        nextFullScanAt: sql`case when ${fullScanDue} then ${nextFullScanAt} else ${searchOrganizationDeletionRecovery.nextFullScanAt} end`,
+        updatedAt: sql`statement_timestamp()`,
+      })
       .where(
         and(
           eq(searchOrganizationDeletionRecovery.id, 1),
@@ -199,6 +220,15 @@ export class DrizzleSearchOrganizationDeletionRepository implements SearchOrgani
       .returning({ cursor: searchOrganizationDeletionRecovery.cursor });
     const row = rows[0];
     return row === undefined ? null : { cursor: row.cursor };
+  }
+
+  private leasedTo(organizationId: string, token: string): SQL | undefined {
+    return and(
+      eq(searchOrganizationDeletions.organizationId, organizationId),
+      eq(searchOrganizationDeletions.erasureToken, token),
+      isNotNull(searchOrganizationDeletions.deletedAt),
+      isNull(searchOrganizationDeletions.erasedAt),
+    );
   }
 
   /** Advances the position only from the cursor that was read. */
