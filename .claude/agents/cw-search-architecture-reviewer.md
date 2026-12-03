@@ -4,6 +4,7 @@ description: "Use to review a change in cadenway-search-service for layering (pu
 tools: Skill, Read, Grep, Glob, Bash
 model: opus
 effort: xhigh
+color: yellow
 ---
 
 ## Assignment and execution boundaries

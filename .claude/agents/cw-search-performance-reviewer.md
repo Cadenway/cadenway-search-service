@@ -4,6 +4,7 @@ description: "Use to review cadenway-search-service queries for N+1 patterns, mi
 tools: Skill, Read, Grep, Glob, Bash
 model: sonnet
 effort: high
+color: yellow
 ---
 
 ## Assignment and execution boundaries
