@@ -4,6 +4,7 @@ description: "Use to compare cadenway-search-service routes and events with ../c
 tools: Skill, Read, Grep, Glob, Bash
 model: opus
 effort: high
+color: yellow
 ---
 
 ## Assignment and execution boundaries

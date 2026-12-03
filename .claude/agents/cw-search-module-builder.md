@@ -4,6 +4,7 @@ description: "Use to create a new module in cadenway-search-service: the V2 capa
 tools: Skill, Read, Grep, Glob, Edit, Write, Bash
 model: opus
 effort: high
+color: blue
 ---
 
 ## Assignment and execution boundaries

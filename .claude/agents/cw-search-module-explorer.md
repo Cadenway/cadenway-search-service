@@ -4,6 +4,7 @@ description: "Use to understand an existing search-service module before changin
 tools: Skill, Read, Grep, Glob, Bash
 model: sonnet
 effort: medium
+color: cyan
 ---
 
 ## Assignment and execution boundaries
