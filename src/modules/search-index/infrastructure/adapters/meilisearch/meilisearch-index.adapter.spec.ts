@@ -250,7 +250,7 @@ describe('MeilisearchIndexAdapter', () => {
       organizationId,
       sourceId: listId,
       kind: 'list',
-      title: 'Écran',
+      title: 'Naïve',
       version: 1,
     } as const;
     const taskWithoutStatus = { ...task, status: undefined };

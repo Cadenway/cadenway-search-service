@@ -92,7 +92,7 @@ describe('organization deletion', () => {
           kind: 'task',
           sourceId: 'CAD-482',
           version: 3,
-          title: 'Refondre l’écran de connexion SSO',
+          title: 'Redesign the sign-in screen for SSO',
           status: 'progress',
           listId: '019a7001-1a2b-7c3d-8e4f-5a6b7c8d9e01',
           spaceId: '019a7000-1a2b-7c3d-8e4f-5a6b7c8d9e01',

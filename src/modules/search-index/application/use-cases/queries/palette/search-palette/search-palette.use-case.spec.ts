@@ -12,7 +12,7 @@ const input = { organizationId: 'org-1', userId: 'user-1', query: 'SSO', limit: 
 const task = (id: string): Extract<PaletteCandidate, { kind: 'task' }> => ({
   kind: 'task',
   id,
-  name: 'Connexion SSO',
+  name: 'SSO sign-in',
   status: 'progress',
   version: 1,
   listId: 'list-1',
@@ -56,7 +56,7 @@ describe('SearchPalette', () => {
     resolveAccess.mockResolvedValue({ results: [proof('CAD-1')] });
     expect(await search.execute(input)).toEqual({
       kind: 'ok',
-      items: [{ kind: 'task', taskKey: 'CAD-1', name: 'Connexion SSO', status: 'progress' }],
+      items: [{ kind: 'task', taskKey: 'CAD-1', name: 'SSO sign-in', status: 'progress' }],
       nextCursor: null,
     });
     expect(encode).not.toHaveBeenCalled();
@@ -83,7 +83,7 @@ describe('SearchPalette', () => {
       .mockResolvedValueOnce({ results: [proof('CAD-2')] });
     expect(await search.execute(input)).toEqual({
       kind: 'ok',
-      items: [{ kind: 'task', taskKey: 'CAD-2', name: 'Connexion SSO', status: 'progress' }],
+      items: [{ kind: 'task', taskKey: 'CAD-2', name: 'SSO sign-in', status: 'progress' }],
       nextCursor: null,
     });
   });
@@ -109,7 +109,7 @@ describe('SearchPalette', () => {
 
     expect(await search.execute(input)).toEqual({
       kind: 'ok',
-      items: [{ kind: 'task', taskKey: 'CAD-3', name: 'Connexion SSO', status: 'progress' }],
+      items: [{ kind: 'task', taskKey: 'CAD-3', name: 'SSO sign-in', status: 'progress' }],
       nextCursor: null,
     });
     expect(read.mock.calls[1]?.[0]).toMatchObject({ after: last, generation: 'gen-1' });
@@ -129,7 +129,7 @@ describe('SearchPalette', () => {
 
     expect(await search.execute(input)).toEqual({
       kind: 'ok',
-      items: [{ kind: 'task', taskKey: 'CAD-2', name: 'Connexion SSO', status: 'progress' }],
+      items: [{ kind: 'task', taskKey: 'CAD-2', name: 'SSO sign-in', status: 'progress' }],
       nextCursor: 'sealed',
     });
     expect(resolveAccess.mock.calls.map((call) => call[2].candidates)).toEqual([

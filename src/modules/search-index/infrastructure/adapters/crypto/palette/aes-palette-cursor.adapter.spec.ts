@@ -7,7 +7,7 @@ import { AesPaletteCursorAdapter } from './aes-palette-cursor.adapter.js';
 const binding = {
   userId: '01938f6e-8a42-7d5b-b2c9-5e1f3a6d9c24',
   organizationId: '01938f6e-6d1a-7c3e-9a51-2f0c4b8d7e10',
-  normalizedQuery: 'équipe plate-forme',
+  normalizedQuery: 'naïve platform team',
 };
 const uuidv4 = '2139a9fb-5d80-4135-8323-6a2a043861ba';
 const task = { kind: 'task', id: 'CAD-482' } as const;
@@ -37,7 +37,7 @@ describe('AesPaletteCursorAdapter', () => {
   it.each([
     { userId: '01938f6e-8a42-7d5b-b2c9-5e1f3a6d9c25' },
     { organizationId: '01938f6e-6d1a-7c3e-9a51-2f0c4b8d7e11' },
-    { normalizedQuery: 'équipe' },
+    { normalizedQuery: 'naïve' },
   ])('rejects a different binding %j', async (differentBinding) => {
     const adapter = new AesPaletteCursorAdapter(randomBytes(32));
     const cursor = await adapter.encode({ ...binding, after: task });
