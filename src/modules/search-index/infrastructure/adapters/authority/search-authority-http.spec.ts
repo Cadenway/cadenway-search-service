@@ -33,7 +33,7 @@ const task = {
   kind: 'task',
   id: 'CAD-482',
   version: 12,
-  name: 'Refondre l’écran de connexion SSO',
+  name: 'Redesign the sign-in screen for SSO',
   lifecycle: 'active',
   status: 'progress',
   listId,
@@ -43,10 +43,10 @@ const document = {
   documentId,
   spaceId,
   version: 3,
-  title: 'Notes de version 3.1',
-  body: '## Nouveautés',
+  title: 'Release notes 3.1',
+  body: '## What is new',
 };
-const attachment = { fileId, taskKey: 'CAD-482', fileName: 'maquette-sso.png', version: 1 };
+const attachment = { fileId, taskKey: 'CAD-482', fileName: 'sso-mockup.png', version: 1 };
 const responseHeaders = {
   'Cache-Control': 'private, no-store',
   'Content-Type': 'application/json',

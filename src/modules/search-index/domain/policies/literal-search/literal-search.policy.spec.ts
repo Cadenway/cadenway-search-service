@@ -12,22 +12,22 @@ describe('literal palette matching', () => {
   it('matches the task name and key joined by one space', () => {
     const query = normalizeLiteralSearchQuery('   SSO CAD-4  ');
     expect(query).toBe('sso cad-4');
-    expect(matchesLiteralSearch(query, 'Refondre l’écran de connexion SSO', 'CAD-482')).toBe(true);
-    expect(matchesLiteralSearch(query, 'Refondre l’écran de connexion SSO')).toBe(false);
-    expect(matchesLiteralSearch('sso  cad-4', 'connexion SSO', 'CAD-482')).toBe(false);
+    expect(matchesLiteralSearch(query, 'Redesign the sign-in screen for SSO', 'CAD-482')).toBe(
+      true,
+    );
+    expect(matchesLiteralSearch(query, 'Redesign the sign-in screen for SSO')).toBe(false);
+    expect(matchesLiteralSearch('sso  cad-4', 'sign-in SSO', 'CAD-482')).toBe(false);
   });
 
   it('matches an interior substring of a list name while keeping accents literal', () => {
     expect(matchesLiteralSearch(normalizeLiteralSearchQuery('  RINT 1  '), 'Sprint 14')).toBe(true);
-    expect(matchesLiteralSearch(normalizeLiteralSearchQuery('écran'), 'Écran de connexion')).toBe(
-      true,
-    );
-    expect(matchesLiteralSearch('ecran', 'Écran de connexion')).toBe(false);
+    expect(matchesLiteralSearch(normalizeLiteralSearchQuery('naïve'), 'Naïve rollout')).toBe(true);
+    expect(matchesLiteralSearch('naive', 'Naïve rollout')).toBe(false);
     expect(matchesLiteralSearch('', 'Sprint 14')).toBe(false);
   });
 
   it('uses the same case conversion for supplementary letters, expansions and final sigma', () => {
-    const name = 'Projet 𐐀 İ ΟΣ 😀';
+    const name = 'Project 𐐀 İ ΟΣ 😀';
     const terms = new Set(buildLiteralSearchIndexTerms(name));
     for (const text of ['𐐨', 'i\u0307', 'ος', '😀', '\ud83d']) {
       const query = normalizeLiteralSearchQuery(text);

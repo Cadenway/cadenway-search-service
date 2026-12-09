@@ -220,7 +220,7 @@ describe('Meilisearch index generations', () => {
   it('filters literal terms, preserves task status and sorts palette candidates by numeric keys', async () => {
     const uid = 'fixture-palette';
     const createdAt = await adapter.createGeneration(uid);
-    const item = { organizationId: atelierNordId, title: 'Connexion SSO', version: 1 };
+    const item = { organizationId: atelierNordId, title: 'SSO sign-in', version: 1 };
     await adapter.upsertDocuments(uid, createdAt, atelierNordId, [
       { ...item, kind: 'list', sourceId },
       { ...item, kind: 'task', sourceId: 'CAD-120', status: 'blocked' },
@@ -235,7 +235,7 @@ describe('Meilisearch index generations', () => {
         filter: [
           `organizationId = "${atelierNordId}"`,
           'kind IN ["task", "list"]',
-          ...literalSearchProbeTerms('nexion').map((term) => `literalTerms = "${term}"`),
+          ...literalSearchProbeTerms('gn-in').map((term) => `literalTerms = "${term}"`),
         ],
         sort: MEILISEARCH_LITERAL_SEARCH_SORT_FIELDS.map((field) => `${field}:asc`),
       }),
